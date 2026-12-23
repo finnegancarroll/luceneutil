@@ -684,6 +684,29 @@ class TaskParser implements Closeable {
           throw new IllegalArgumentException("use titledvsort instead");
         case "vector":
           return parseVectorQuery();
+        case "filterShould": {
+          // "<filter query> || <should query> +minShouldMatch=N" becomes
+          // FILTER(filter query) + SHOULD(each clause of should query) with minShouldMatch=N.
+          // This is the shape produced when an expensive required clause sits next to a few
+          // selective SHOULD terms, e.g. an access-control filter next to an id lookup.
+          String[] parts = text.split("\\|\\|");
+          if (parts.length != 2) {
+            throw new RuntimeException("filterShould expects \"<filter> || <should>\": " + origText);
+          }
+          Query filterQuery = queryParser.parse(parts[0].trim());
+          Query shouldQuery = queryParser.parse(parts[1].trim());
+          Builder fb = new BooleanQuery.Builder();
+          fb.add(filterQuery, Occur.FILTER);
+          if (shouldQuery instanceof BooleanQuery sbq) {
+            for (BooleanClause c : sbq) {
+              fb.add(c.query(), Occur.SHOULD);
+            }
+          } else {
+            fb.add(shouldQuery, Occur.SHOULD);
+          }
+          fb.setMinimumNumberShouldMatch(minShouldMatch);
+          return fb.build();
+        }
         default:
           setSortAndGroup(type);
           query = queryParser.parse(text);
